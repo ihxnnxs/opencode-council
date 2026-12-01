@@ -35,12 +35,12 @@
 ## Установка
 
 ```bash
-opencode plugin @hxnnxs/opencode-council
+opencode plugin add @hxnnxs/opencode-council
 ```
 
-После установки перезапустите OpenCode. Плагины загружаются на старте.
+OpenCode 2.4.3+ автоматически загружает серверную и TUI-части из `opencode.json(c)`. Для OpenCode 1 используйте `opencode plugin @hxnnxs/opencode-council`.
 
-Если `/council-settings` не появляется, добавьте TUI entrypoint в `~/.config/opencode/tui.json`:
+На OpenCode 1, если `/council-settings` не появляется, добавьте TUI entrypoint в `~/.config/opencode/tui.json`:
 
 ```json
 {
@@ -56,10 +56,10 @@ npx @hxnnxs/opencode-council install
 
 ## Обновление
 
-У пакета нет фонового auto-update, а OpenCode не hot-reload-ит плагины. Обновите npm plugin и перезапустите OpenCode:
+Обновление через OpenCode 2:
 
 ```bash
-opencode plugin @hxnnxs/opencode-council
+opencode plugin update @hxnnxs/opencode-council
 ```
 
 Если версия pinned, укажите новую явно, например `@hxnnxs/opencode-council@0.1.1`. `.opencode-council.json` сохранится.

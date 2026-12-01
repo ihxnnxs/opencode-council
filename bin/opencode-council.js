@@ -71,12 +71,18 @@ Usage:
   opencode-council doctor [--json]
 
 Development install from this checkout:
-  opencode plugin <path-to-this-checkout>
+  OpenCode 2: add the checkout directory to opencode.json's plugins array
+  OpenCode 1: opencode plugin <path-to-this-checkout>
 `);
 }
 
 function installCommand() {
-  const result = spawnSync("opencode", ["plugin", packageName(), ...args], {
+  const version = run("opencode", ["--version"]);
+  const match = version.stdout?.match(/\bv?(\d+)\.\d+\.\d+/);
+  const pluginArgs = Number(match?.[1]) >= 2
+    ? ["plugin", command === "update" ? "update" : "add", packageName()]
+    : ["plugin", packageName(), ...args];
+  const result = spawnSync("opencode", pluginArgs, {
     stdio: "inherit",
     shell: process.platform === "win32",
   });

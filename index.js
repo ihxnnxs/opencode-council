@@ -1,9 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { tool } from "@opencode-ai/plugin";
-
-const z = tool.schema;
 
 const PLUGIN_ID = "opencode-council";
 const ADVISOR_AGENT = "council-advisor";
@@ -50,8 +47,6 @@ const ROLE_GUIDANCE = {
   systems: "Focus on interactions between services, state, retries, timeouts, queues, concurrency, and deployment behavior.",
   dx: "Focus on developer ergonomics, onboarding, configuration, error messages, local workflow, and maintenance friction.",
 };
-
-const flexibleStringList = z.union([z.array(z.string()), z.string()]);
 
 function asString(value, fallback = "") {
   return typeof value === "string" ? value : fallback;
@@ -334,6 +329,11 @@ async function collectContext(input, context) {
 
 async function getConfig(client, directory) {
   try {
+    if (client.model?.default) {
+      const result = await client.model.default({ location: { directory } });
+      const model = result?.data ?? result;
+      return { model: model?.providerID && model?.id ? `${model.providerID}/${model.id}` : "" };
+    }
     return await unwrap(client.config.get({ query: { directory } }), "config.get");
   } catch {
     return {};
@@ -342,6 +342,10 @@ async function getConfig(client, directory) {
 
 async function getProviderList(client, directory) {
   try {
+    if (client.model?.list) {
+      const result = await client.model.list({ location: { directory }, types: ["chat"] });
+      return { connected: unique((result.data ?? result).filter((model) => model.enabled).map((model) => model.providerID)) };
+    }
     return await unwrap(client.provider.list({ query: { directory } }), "provider.list");
   } catch {
     return null;
@@ -349,6 +353,7 @@ async function getProviderList(client, directory) {
 }
 
 function modelFromMessageInfo(info) {
+  if (info?.model?.providerID && info?.model?.id) return { providerID: info.model.providerID, modelID: info.model.id };
   if (info?.model?.providerID && info?.model?.modelID) return info.model;
   if (info?.providerID && info?.modelID) {
     return {
@@ -360,6 +365,15 @@ function modelFromMessageInfo(info) {
 }
 
 async function getCurrentMessageModel(client, context) {
+  if (client.session?.context) {
+    try {
+      const messages = await client.session.context({ sessionID: context.sessionID });
+      const message = messages.find((item) => item.id === context.messageID);
+      return modelFromMessageInfo(message) || modelFromMessageInfo(await client.session.get({ sessionID: context.sessionID }));
+    } catch {
+      return null;
+    }
+  }
   if (!client.session?.message || !context.messageID) return null;
 
   try {
@@ -377,6 +391,14 @@ async function getCurrentMessageModel(client, context) {
 }
 
 async function getRecentSessionModel(client, context) {
+  if (client.session?.context) {
+    try {
+      const messages = await client.session.context({ sessionID: context.sessionID });
+      return [...messages].reverse().map(modelFromMessageInfo).find(Boolean) || null;
+    } catch {
+      return null;
+    }
+  }
   if (!client.session?.messages) return null;
 
   try {
@@ -400,6 +422,10 @@ async function getRecentSessionModel(client, context) {
 
 async function getAgents(client, directory) {
   try {
+    if (client.agent?.list) {
+      const result = await client.agent.list({ location: { directory } });
+      return result.data ?? result;
+    }
     return await unwrap(client.app.agents({ query: { directory } }), "agent.list");
   } catch {
     return [];
@@ -408,7 +434,7 @@ async function getAgents(client, directory) {
 
 function agentName(agent) {
   if (typeof agent === "string") return agent;
-  return agent?.name || agent?.id || "";
+  return agent?.id || agent?.name || "";
 }
 
 function hasAgent(agents, name) {
@@ -431,7 +457,7 @@ async function resolveAdvisorAgent(input, client, context) {
   if (hasAgent(agents, requested)) return { ...input, agent: requested, agentNote: "" };
 
   if (!hasAgent(agents, ADVISOR_AGENT)) {
-    throw new Error(`Advisor agent "${requested}" was not found, and fallback "${ADVISOR_AGENT}" is not registered. Restart OpenCode so the plugin config hook can register the advisor agent.`);
+    throw new Error(`Advisor agent "${requested}" was not found, and fallback "${ADVISOR_AGENT}" is not registered. Reload the OpenCode plugin.`);
   }
 
   return {
@@ -518,6 +544,7 @@ function advisorPrompt(input, advisor, contextText) {
 }
 
 async function invokeAdvisor(client, context, input, advisor, contextText) {
+  if (client.session?.wait) return invokeAdvisorV2(client, context, input, advisor, contextText);
   const title = `Council ${advisor.index}: ${advisor.role} (${modelLabel(advisor.model)})`;
   const child = await unwrap(
     client.session.create({
@@ -571,6 +598,63 @@ async function invokeAdvisor(client, context, input, advisor, contextText) {
       error: formatError(error),
       text: "",
     };
+  } finally {
+    clearTimeout(timer);
+    context.abort.removeEventListener("abort", onAbort);
+  }
+}
+
+const ADVISOR_READ_TOOLS = new Set(["read", "glob", "grep", "list", "webfetch", "websearch"]);
+const ADVISOR_DENIED_ACTIONS = ["bash", "edit", "patch", "write", "task", "todowrite", "execute", "shell", "council_ask"];
+
+async function invokeAdvisorV2(client, context, input, advisor, contextText) {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(context.abort.reason);
+  const timer = setTimeout(() => controller.abort(new Error("advisor timeout")), input.timeoutMs);
+  context.abort.addEventListener("abort", onAbort, { once: true });
+  if (context.abort.aborted) onAbort();
+  let child;
+  try {
+    controller.signal.throwIfAborted();
+    const parent = await client.session.get({ sessionID: context.sessionID });
+    const registeredTools = await client.tool.list();
+    const denied = unique([...ADVISOR_DENIED_ACTIONS, ...registeredTools.map((tool) => tool.id).filter((id) => !ADVISOR_READ_TOOLS.has(id))]);
+    child = await client.session.create({
+      parentID: context.sessionID,
+      title: `Council ${advisor.index}: ${advisor.role} (${modelLabel(advisor.model)})`,
+      agent: input.agent,
+      model: { providerID: advisor.model.providerID, id: advisor.model.modelID },
+      location: { directory: context.directory },
+      metadata: { councilAdvisor: advisor.role },
+      permissions: [
+        ...(parent.permissions || []),
+        ...denied.map((action) => ({ action, resource: "*", effect: "deny" })),
+      ],
+    });
+    controller.signal.throwIfAborted();
+    await client.session.prompt({
+      sessionID: child.id,
+      text: `${advisorSystemPrompt(advisor.role)}\n\n${advisorPrompt(input, advisor, contextText)}`,
+    }, { signal: controller.signal });
+    await client.session.wait({ sessionID: child.id }, { signal: controller.signal });
+    const messages = await client.session.context({ sessionID: child.id }, { signal: controller.signal });
+    const completed = await client.session.get({ sessionID: child.id });
+    const answers = messages.filter((message) => message.type === "assistant");
+    const text = answers.flatMap((message) => message.content || [])
+      .filter((part) => part.type === "text").map((part) => part.text).join("\n\n").trim();
+    const error = answers.findLast((message) => message.error)?.error;
+    return {
+      ...advisor,
+      sessionID: child.id,
+      ok: completed.outcome !== "failed" && completed.outcome !== "interrupted" && !error && Boolean(text),
+      error: error ? formatError(error) : text ? "" : "No text response",
+      text: truncate(text || "[no text response]", MAX_ADVISOR_OUTPUT_CHARS),
+    };
+  } catch (error) {
+    if (child && controller.signal.aborted) {
+      await client.session.interrupt({ sessionID: child.id, resume: false }).catch(() => {});
+    }
+    return { ...advisor, ok: false, sessionID: child?.id || "not created", error: formatError(controller.signal.reason || error), text: "" };
   } finally {
     clearTimeout(timer);
     context.abort.removeEventListener("abort", onAbort);
@@ -973,6 +1057,10 @@ async function unwrapTuiRequest(request, label) {
 }
 
 function currentTuiModel(ctx) {
+  if (ctx.v2) {
+    const model = ctx.v2.ui.model.current();
+    return model ? `${model.providerID}/${model.modelID}` : "";
+  }
   const route = ctx.api.route?.current;
   const sessionID = route?.name === "session" ? route.params?.sessionID : undefined;
   const sessionModel = sessionID ? ctx.api.state?.session?.get?.(sessionID)?.model : undefined;
@@ -983,6 +1071,20 @@ function currentTuiModel(ctx) {
 }
 
 async function getAuthorizedModelOptions(ctx, settings) {
+  if (ctx.v2) {
+    const { data, location } = ctx.v2;
+    await Promise.all([data.location.model.sync(location), data.location.provider.sync(location)]);
+    const providers = new Map((data.location.provider.list(location) || []).map((provider) => [provider.id, provider.name]));
+    return (data.location.model.list(location) || [])
+      .filter((model) => model.enabled && (!model.type || model.type === "chat"))
+      .map((model) => ({
+        title: model.name || model.id,
+        value: `${model.providerID}/${model.id}`,
+        category: providers.get(model.providerID) || model.providerID,
+        disabled: settings.models.includes(`${model.providerID}/${model.id}`),
+      }))
+      .sort((a, b) => a.category.localeCompare(b.category) || a.title.localeCompare(b.title));
+  }
   const data = await unwrapTuiRequest(
     ctx.api.client.provider.list({ directory: ctx.projectRoot }),
     "provider.list",
@@ -1302,7 +1404,68 @@ export const CouncilTuiPlugin = async (api, options = {}) => {
   });
 };
 
+export function CouncilTuiV2(context) {
+  const dialog = context.ui.dialog;
+  let revision = 0;
+  let size = "medium";
+  let disposed = false;
+  const handle = (result, callback) => {
+    const current = revision;
+    void result.then((value) => {
+      if (!disposed && current === revision) return callback?.(value);
+    }).catch((error) => context.ui.toast.show({ title: "Council", message: formatError(error), variant: "error" }));
+  };
+  const api = {
+    ui: {
+      toast: (options) => context.ui.toast.show(options),
+      dialog: {
+        setSize(value) { size = value; },
+        replace(render) {
+          if (disposed) return;
+          revision++;
+          render();
+          dialog.set({ size });
+        },
+      },
+      DialogAlert({ onConfirm, ...options }) {
+        handle(dialog.alert(options), onConfirm);
+      },
+      DialogSelect({ onSelect, footer, options, ...input }) {
+        handle(dialog.select({ ...input, options: options.map((option) => ({ ...option, footer })) }), (value) => {
+          if (value !== undefined) return onSelect({ value });
+        });
+      },
+      DialogPrompt({ onConfirm, onCancel, ...options }) {
+        handle(dialog.prompt(options), (value) => value === undefined ? onCancel?.() : onConfirm(value));
+      },
+    },
+  };
+  context.keymap.layer(() => ({
+    mode: "global",
+    commands: [{
+      id: "council.settings",
+      title: "Council: settings",
+      group: "Council",
+      palette: true,
+      slash: { name: "council-settings" },
+      async run() {
+        const directory = (context.location ?? context.data.location.default()).directory;
+        await showCouncilSettings({
+          api,
+          v2: context,
+          defaults: normalizeOptions(context.options),
+          projectRoot: await findProjectRoot(directory),
+        });
+      },
+    }],
+  }));
+  return () => { disposed = true; revision++; };
+}
+
 export const CouncilPlugin = async ({ client }, options = {}) => {
+  const { tool } = await import("@opencode-ai/plugin");
+  const z = tool.schema;
+  const flexibleStringList = z.union([z.array(z.string()), z.string()]);
   const defaults = normalizeOptions(options);
   const pendingCommands = new Map();
 
@@ -1341,7 +1504,115 @@ export const CouncilPlugin = async ({ client }, options = {}) => {
   };
 };
 
+export async function CouncilV2(context) {
+  const defaults = normalizeOptions(context.options);
+  const commands = {};
+  registerCommands(commands);
+  const advisorConfig = {};
+  registerAdvisorAgent(advisorConfig);
+  const advisor = advisorConfig.agent[ADVISOR_AGENT];
+  const isAdvisor = async (sessionID, agent) => agent === ADVISOR_AGENT ||
+    Boolean((await context.session.get({ sessionID })).metadata?.councilAdvisor);
+
+  await context.agent.transform((editor) => {
+    if (editor.get(ADVISOR_AGENT)) return;
+    editor.update(ADVISOR_AGENT, (agent) => {
+      agent.description = advisor.description;
+      agent.mode = "subagent";
+      agent.color = advisor.color;
+      agent.steps = advisor.maxSteps;
+      agent.system = advisor.prompt;
+      agent.permissions = [
+        ...agent.permissions,
+        ...ADVISOR_DENIED_ACTIONS.map((action) => ({ action, resource: "*", effect: "deny" })),
+      ];
+    });
+  });
+  await context.command.transform((editor) => {
+    for (const [name, command] of Object.entries(commands.command)) {
+      editor.add({
+        name,
+        description: command.description,
+        async execute({ sessionID, prompt, delivery }) {
+          const prefix = `/${name}${prompt.text ? " " : ""}`;
+          const offsetMentions = (items) => items?.map((item) => item.mention
+            ? { ...item, mention: { ...item.mention, start: item.mention.start + prefix.length, end: item.mention.end + prefix.length } }
+            : item);
+          await context.session.prompt({
+            ...prompt,
+            text: prefix + prompt.text,
+            files: offsetMentions(prompt.files),
+            agents: offsetMentions(prompt.agents),
+            skills: offsetMentions(prompt.skills),
+            sessionID,
+            delivery,
+            metadata: { councilCommand: name, councilQuestion: prompt.text },
+          });
+        },
+      });
+    }
+  });
+  await context.session.hook("context", async (event) => {
+    if (await isAdvisor(event.sessionID, event.agent)) {
+      for (const id of Object.keys(event.tools)) {
+        if (!ADVISOR_READ_TOOLS.has(id)) delete event.tools[id];
+      }
+      return;
+    }
+    for (const message of event.messages) {
+      const name = message.metadata?.councilCommand;
+      if (message.role !== "user" || !Object.hasOwn(commands.command, name)) continue;
+      const question = asString(message.metadata.councilQuestion);
+      const visible = visibleCommandText({ command: name, arguments: question });
+      for (const part of message.content || []) {
+        if (part.type === "text" && part.text.trim() === visible.trim()) part.text = commandPrompt(name, question);
+      }
+    }
+    if (defaults.proactive && event.tools.council_ask &&
+        !shouldSkipProactivePolicy(event.system.map((part) => part.text || ""))) {
+      event.system.push({ type: "text", text: proactiveCouncilPrompt(defaults) });
+    }
+  });
+  await context.tool.hook("execute.before", async (event) => {
+    if (!ADVISOR_READ_TOOLS.has(event.tool) && await isAdvisor(event.sessionID, event.agent)) {
+      throw new Error("Council advisors may only use read-only repository tools.");
+    }
+  });
+  await context.tool.transform((editor) => {
+    editor.add({
+      name: "council_ask",
+      description: "Ask multiple read-only OpenCode advisors in parallel for independent perspectives on architecture, review, or debugging decisions.",
+      options: { codemode: false },
+      input: {
+        type: "object",
+        properties: {
+          action: { enum: ["ask", "status"] },
+          files: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "string" }] },
+          mode: { enum: ["ask", "review", "arch", "debug"] },
+          question: { type: "string" },
+        },
+        additionalProperties: false,
+      },
+      async execute(args, call) {
+        if (await isAdvisor(call.sessionID, call.agent)) throw new Error("Council advisors cannot invoke the council recursively.");
+        await call.progress({ title: "OpenCode Council" });
+        const session = await context.session.get({ sessionID: call.sessionID });
+        const directory = session.location.directory;
+        const worktree = await findProjectRoot(directory);
+        const execution = { sessionID: call.sessionID, messageID: call.messageID, directory, worktree, abort: call.signal };
+        const projectDefaults = await loadProjectDefaults(defaults, execution);
+        const input = await resolveAdvisorAgent(combineToolArgs(args, projectDefaults), context, execution);
+        const content = input.action === "status"
+          ? await renderStatus(input, context, execution)
+          : await runCouncil(input, context, execution);
+        return { content };
+      },
+    });
+  });
+}
+
 export default {
   id: PLUGIN_ID,
   server: CouncilPlugin,
+  setup: CouncilV2,
 };

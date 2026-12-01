@@ -35,12 +35,12 @@
 ## Instalación
 
 ```bash
-opencode plugin @hxnnxs/opencode-council
+opencode plugin add @hxnnxs/opencode-council
 ```
 
-Reinicia OpenCode después de instalar. OpenCode carga los plugins al arrancar.
+OpenCode 2.4.3+ carga automáticamente las partes servidor y TUI. En OpenCode 1, usa `opencode plugin @hxnnxs/opencode-council`.
 
-Si `/council-settings` no aparece, añade el entrypoint TUI en `~/.config/opencode/tui.json`:
+En OpenCode 1, si `/council-settings` no aparece, añade el entrypoint TUI en `~/.config/opencode/tui.json`:
 
 ```json
 {
@@ -59,7 +59,7 @@ npx @hxnnxs/opencode-council install
 El paquete no tiene auto-update en segundo plano y OpenCode no recarga plugins en caliente. Actualiza el plugin npm y reinicia OpenCode:
 
 ```bash
-opencode plugin @hxnnxs/opencode-council
+opencode plugin update @hxnnxs/opencode-council
 ```
 
 Si fijaste una versión, cambia el spec explícitamente, por ejemplo `@hxnnxs/opencode-council@0.1.1`. `.opencode-council.json` se conserva.

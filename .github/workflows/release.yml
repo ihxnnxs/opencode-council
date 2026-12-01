@@ -20,17 +20,14 @@ jobs:
   publish:
     name: Build release package
     runs-on: ubuntu-latest
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - name: Install dependencies
@@ -57,10 +54,10 @@ jobs:
           generate_release_notes: true
 
       - name: Publish to npm
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_npm && env.NODE_AUTH_TOKEN != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_npm
         run: npm publish --access public --provenance
 
       - name: Skip npm publish
-        if: github.event_name != 'workflow_dispatch' || !inputs.publish_npm || env.NODE_AUTH_TOKEN == ''
+        if: github.event_name != 'workflow_dispatch' || !inputs.publish_npm
         run: |
-          echo "Built the package artifact. npm publish is only run from workflow_dispatch with publish_npm=true and NPM_TOKEN configured."
+          echo "Built the package artifact. npm publish is only run from workflow_dispatch with publish_npm=true."

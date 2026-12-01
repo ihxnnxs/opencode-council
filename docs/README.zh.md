@@ -35,12 +35,12 @@
 ## 安装
 
 ```bash
-opencode plugin @hxnnxs/opencode-council
+opencode plugin add @hxnnxs/opencode-council
 ```
 
 安装后重启 OpenCode。插件只在启动时加载。
 
-如果 `/council-settings` 没有出现，把 TUI entrypoint 加到 `~/.config/opencode/tui.json`：
+OpenCode 2.4.3+ 会自动加载服务端和 TUI。OpenCode 1 使用 `opencode plugin @hxnnxs/opencode-council`；如果 `/council-settings` 没有出现，把 TUI entrypoint 加到 `~/.config/opencode/tui.json`：
 
 ```json
 {
@@ -59,7 +59,7 @@ npx @hxnnxs/opencode-council install
 这个包没有后台 auto-update，OpenCode 也不会热重载插件。更新 npm plugin 后重启 OpenCode：
 
 ```bash
-opencode plugin @hxnnxs/opencode-council
+opencode plugin update @hxnnxs/opencode-council
 ```
 
 如果你 pin 了版本，请显式改成新版本，例如 `@hxnnxs/opencode-council@0.1.1`。`.opencode-council.json` 会保留。

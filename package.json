@@ -1,6 +1,6 @@
 {
   "name": "@hxnnxs/opencode-council",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "OpenCode-native decision council for architecture, review, debugging, and high-stakes coding choices",
   "type": "module",
   "license": "MIT",
@@ -42,11 +42,19 @@
     "LICENSE"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check tui.js && node --check bin/opencode-council.js",
+    "check": "node --check index.js && node --check tui.js && node --check bin/opencode-council.js && node --test",
     "prepack": "npm run check"
   },
   "dependencies": {
     "@opencode-ai/plugin": "^1.17.4"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.4.3 <3"
+  },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    }
   },
   "publishConfig": {
     "access": "public",

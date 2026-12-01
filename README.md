@@ -40,15 +40,13 @@
 
 ## Installation
 
-One command through OpenCode:
+One command through OpenCode 2.4.3 or newer:
 
 ```bash
-opencode plugin @hxnnxs/opencode-council
+opencode plugin add @hxnnxs/opencode-council
 ```
 
-Restart OpenCode after installing. OpenCode loads plugins at startup.
-
-Settings modal note: the server plugin registers `/council*` commands; the settings modal is a TUI plugin entrypoint at `@hxnnxs/opencode-council/tui`. Recent OpenCode builds load this from TUI plugin config. If `/council-settings` does not appear, add the TUI entrypoint to `~/.config/opencode/tui.json`:
+OpenCode 2 loads the server and TUI entrypoints from the package configured in `opencode.json(c)`. For OpenCode 1.17.4–1.x, use `opencode plugin @hxnnxs/opencode-council` and, if necessary, configure the TUI entrypoint in `~/.config/opencode/tui.json`:
 
 ```json
 {
@@ -68,15 +66,18 @@ Development install from a checkout:
 git clone https://github.com/ihxnnxs/opencode-council.git opencode-council
 cd opencode-council
 npm install
+# V1 only:
 opencode plugin "$(pwd)"
 ```
 
+For V2, add the absolute checkout directory to the `plugins` array in `opencode.json(c)`.
+
 ## Updating
 
-OpenCode does not hot-reload plugins and this package does not self-update in the background. Update the npm package through OpenCode, then restart OpenCode:
+Update the npm package through OpenCode 2:
 
 ```bash
-opencode plugin @hxnnxs/opencode-council
+opencode plugin update @hxnnxs/opencode-council
 ```
 
 Equivalent CLI wrapper:
@@ -248,9 +249,9 @@ This keeps the default model safe for review and architecture advice. If externa
 
 ## Troubleshooting
 
-`Agent not found: "default"` means OpenCode tried to execute a command or child session through an agent named `default`. Current plugin commands explicitly run through `build`, and council members default to `council-advisor`. Update the local checkout and restart OpenCode if you see this after installing from a local path.
+`Agent not found: "default"` means OpenCode tried to execute a command or child session through an agent named `default`. Council members default to `council-advisor`; on V2 the current session agent synthesizes the result. Update the local checkout and reload the plugin.
 
-`ProviderModelNotFoundError` for a provider you did not choose means an older plugin version auto-selected connected provider defaults. Current behavior uses only the current OpenCode model unless `models` is explicitly set. Update the plugin and restart OpenCode.
+`ProviderModelNotFoundError` for a provider you did not choose means an older plugin version auto-selected connected provider defaults. Current behavior uses only the current OpenCode model unless `models` is explicitly set. Update the plugin.
 
 `Agent not found` for a custom council agent means the calling model supplied an advisor agent that OpenCode does not have. Current behavior validates advisor agents before child sessions start and falls back to `council-advisor` with a note in the output.
 
